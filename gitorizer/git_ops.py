@@ -78,6 +78,34 @@ def pull(repo_path: Path) -> bool:
     return True
 
 
+def fast_forward(repo_path: Path, quiet: bool = False) -> bool:
+    """
+    Fetch, then fast-forward the checked-out branch to its upstream.
+    Never rebases, merges or commits, so local work is left as it is.
+    Returns True when the branch is now up to date with its upstream.
+    quiet=True logs a blocked fast-forward at debug level instead of warning.
+    """
+    if not fetch(repo_path):
+        return False
+
+    upstream = _run(["git", "rev-parse", "--abbrev-ref", "@{upstream}"], cwd=repo_path)
+    if upstream.returncode != 0:
+        logger.debug("No upstream for the checked-out branch in %s; skipping", repo_path)
+        return False
+
+    result = _run(["git", "merge", "--ff-only", "@{upstream}"], cwd=repo_path)
+    if result.returncode != 0:
+        logger.log(
+            logging.DEBUG if quiet else logging.WARNING,
+            "Cannot fast-forward %s to %s (diverged or local changes in the way)",
+            repo_path,
+            upstream.stdout.strip(),
+        )
+        return False
+    logger.info("Fast-forwarded %s", repo_path)
+    return True
+
+
 def head(repo_path: Path) -> str | None:
     """Return the current HEAD object id, or None if it cannot be read."""
     result = _run(["git", "rev-parse", "HEAD"], cwd=repo_path)

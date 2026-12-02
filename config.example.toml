@@ -6,6 +6,10 @@
 # Whether to push after each auto-commit (default: false)
 push = false
 
+# Set to false to make repos pull-only: no auto-commit or push, and each pull
+# only fast-forwards the checked-out branch to its upstream (default: true)
+auto_commit = true
+
 # How often to pull from remote, in seconds. Set to 0 to disable pulling.
 pull_interval = 300  # 5 minutes
 
@@ -36,6 +40,10 @@ pull_interval = 60   # override: pull every minute
 [[repos]]
 path = "~/notes"
 # inherits all defaults (no push, pull every 5 min, 10s debounce)
+
+[[repos]]
+path = "~/projects/shared-code"
+auto_commit = false  # pull-only: no auto-commit or push; fast-forward only
 
 # [[repos]]
 # path = "/absolute/path/to/another-repo"

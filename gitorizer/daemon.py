@@ -12,17 +12,26 @@ from gitorizer.watcher import RepoWatcher
 logger = logging.getLogger(__name__)
 
 
-def _pull_once(
+def _sync_once(
     config: RepoConfig,
     on_content_change: Callable[[], None] | None = None,
-) -> None:
-    """Pull one repo, reporting a content change when the pull moves HEAD."""
+    quiet: bool = False,
+) -> bool:
+    """
+    Sync one repo, reporting a content change when the sync moves HEAD.
+    Returns True on success. quiet suppresses repeat warnings in pull-only mode.
+    """
     before = git_ops.head(config.path)
-    if not git_ops.pull(config.path):
-        return
+    if config.auto_commit:
+        synced = git_ops.pull(config.path)
+    else:
+        synced = git_ops.fast_forward(config.path, quiet=quiet)
+    if not synced:
+        return False
     after = git_ops.head(config.path)
     if before is not None and after is not None and before != after and on_content_change:
         on_content_change()
+    return True
 
 
 def _pull_loop(
@@ -40,8 +49,10 @@ def _pull_loop(
         config.path,
         config.pull_interval,
     )
+    # Warn once when a sync starts failing, not on every interval after that.
+    failing = False
     while not stop_event.wait(timeout=config.pull_interval):
-        _pull_once(config, on_content_change)
+        failing = not _sync_once(config, on_content_change, quiet=failing)
     logger.info("Pull scheduler stopped for %s", config.path)
 
 
@@ -83,9 +94,12 @@ def run(app_config: AppConfig) -> None:
             if post_change_hook
             else None
         )
-        watcher = RepoWatcher(repo_config, stop_event, on_content_change)
-        watcher.start()
-        watchers.append(watcher)
+        if repo_config.auto_commit:
+            watcher = RepoWatcher(repo_config, stop_event, on_content_change)
+            watcher.start()
+            watchers.append(watcher)
+        else:
+            logger.info("Pull-only mode for %s (no auto-commit)", repo_config.path)
 
         if repo_config.pull_interval > 0:
             t = threading.Thread(

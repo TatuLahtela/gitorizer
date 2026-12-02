@@ -100,5 +100,38 @@ command = []
             )
 
 
+class AutoCommitConfigTest(unittest.TestCase):
+    def _load(self, repo_extra: str, defaults: str = ""):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            repo = root / "repo"
+            repo.mkdir()
+            config = root / "gitorizer.toml"
+            config.write_text(f'{defaults}\n[[repos]]\npath = "{repo}"\n{repo_extra}\n')
+            return load_config(config)
+
+    def test_auto_commit_defaults_to_true(self) -> None:
+        self.assertTrue(self._load("").repos[0].auto_commit)
+
+    def test_auto_commit_can_be_disabled_per_repo(self) -> None:
+        self.assertFalse(self._load("auto_commit = false").repos[0].auto_commit)
+
+    def test_auto_commit_must_be_boolean(self) -> None:
+        with self.assertRaises(ValueError):
+            self._load('auto_commit = "no"')
+
+    def test_auto_commit_can_be_disabled_in_defaults(self) -> None:
+        config = self._load("", defaults="[defaults]\nauto_commit = false")
+        self.assertFalse(config.repos[0].auto_commit)
+
+    def test_repo_overrides_auto_commit_default(self) -> None:
+        config = self._load("auto_commit = true", defaults="[defaults]\nauto_commit = false")
+        self.assertTrue(config.repos[0].auto_commit)
+
+    def test_default_auto_commit_must_be_boolean(self) -> None:
+        with self.assertRaises(ValueError):
+            self._load("", defaults="[defaults]\nauto_commit = 0")
+
+
 if __name__ == "__main__":
     unittest.main()

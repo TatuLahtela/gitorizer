@@ -66,9 +66,19 @@ pull_interval = 60
 [[repos]]
 path = "~/notes"
 # inherits all defaults
+
+[[repos]]
+path = "~/code/shared-repo"
+auto_commit = false  # pull-only: never commit or push, only fast-forward
 ```
 
 Each `[[repos]]` block must have a `path`. All other keys are optional and fall back to `[defaults]`.
+
+`auto_commit` (default `true`, settable in `[defaults]` or per repo) set to `false` makes a repo pull-only:
+gitorizer does not watch its files, so it never commits or pushes, and each
+pull is a `git fetch` followed by `git merge --ff-only` against the checked-out
+branch's upstream. A branch with no upstream, or one that has diverged, is left
+untouched; a blocked fast-forward is warned about once, not on every pull. Use it for shared code repositories that you only want kept current.
 
 To run follow-up work after local commits or successful pulls, add an
 application-level post-change hook:
