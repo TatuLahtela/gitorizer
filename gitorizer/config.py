@@ -8,6 +8,7 @@ class Defaults:
     push: bool = False
     pull_interval: int = 300  # seconds; 0 = disabled
     commit_debounce: int = 10  # seconds of quiet before committing
+    auto_commit: bool = True  # False = pull-only (see RepoConfig)
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,9 @@ class RepoConfig:
     push: bool
     pull_interval: int
     commit_debounce: int
+    # False = pull-only: no file watcher, no commits or pushes; sync only
+    # fast-forwards the checked-out branch from its upstream.
+    auto_commit: bool = True
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,10 @@ def load_config(config_path: Path) -> AppConfig:
         push=raw_defaults.get("push", False),
         pull_interval=raw_defaults.get("pull_interval", 300),
         commit_debounce=raw_defaults.get("commit_debounce", 10),
+        auto_commit=raw_defaults.get("auto_commit", True),
     )
+    if type(defaults.auto_commit) is not bool:
+        raise ValueError("defaults.auto_commit must be true or false")
 
     repos: list[RepoConfig] = []
     for raw_repo in raw.get("repos", []):
@@ -54,11 +61,16 @@ def load_config(config_path: Path) -> AppConfig:
         if not repo_path.is_dir():
             raise ValueError(f"Repo path does not exist or is not a directory: {repo_path}")
 
+        auto_commit = raw_repo.get("auto_commit", defaults.auto_commit)
+        if type(auto_commit) is not bool:
+            raise ValueError(f"auto_commit must be true or false for {repo_path}")
+
         repos.append(RepoConfig(
             path=repo_path,
             push=raw_repo.get("push", defaults.push),
             pull_interval=raw_repo.get("pull_interval", defaults.pull_interval),
             commit_debounce=raw_repo.get("commit_debounce", defaults.commit_debounce),
+            auto_commit=auto_commit,
         ))
 
     if not repos:
