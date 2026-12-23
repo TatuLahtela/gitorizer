@@ -27,6 +27,8 @@ def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 # Platform detection
 # ---------------------------------------------------------------------------
 
+INSTALL_TRAY = "--tray" in sys.argv[1:]
+
 system = platform.system()
 if system not in ("Darwin", "Linux"):
     die(f"unsupported platform: {system}")
@@ -49,7 +51,18 @@ if not uv:
 # ---------------------------------------------------------------------------
 
 repo_dir = Path(__file__).parent.resolve()
-run([uv, "tool", "install", str(repo_dir), "--force"])
+install_target = f"{repo_dir}[tray]" if INSTALL_TRAY else str(repo_dir)
+# `uv tool install` only honours .python-version when run from inside the
+# repo, so pass the pinned version explicitly (uv downloads it if needed).
+python_version_file = repo_dir / ".python-version"
+python_args = (
+    ["--python", python_version_file.read_text().strip()]
+    if python_version_file.exists()
+    else []
+)
+# --reinstall: the version rarely changes between local edits, and without it
+# uv reuses its cached build of the old code.
+run([uv, "tool", "install", install_target, *python_args, "--force", "--reinstall"])
 
 bin_path = HOME / ".local" / "bin" / "gitorizer"
 if not bin_path.exists():
@@ -150,7 +163,11 @@ elif system == "Linux":
     service_content = textwrap.dedent(f"""\
         [Unit]
         Description=Gitorizer git auto-commit daemon
-        After=network.target
+        # Start inside the graphical session, after the desktop has imported
+        # SSH_AUTH_SOCK etc. into the systemd user environment. Starting at
+        # default.target (boot/linger) leaves git without an ssh agent.
+        After=network.target graphical-session.target
+        PartOf=graphical-session.target
 
         [Service]
         ExecStart={bin_path}
@@ -160,17 +177,75 @@ elif system == "Linux":
         Environment=PYTHONUNBUFFERED=1
         {ssh_env}
         [Install]
-        WantedBy=default.target
+        WantedBy=graphical-session.target
     """)
 
     service_path.write_text(service_content)
     print(f"wrote: {service_path}")
 
     run(["systemctl", "--user", "daemon-reload"])
-    run(["systemctl", "--user", "enable", "--now", "gitorizer"])
+    # reenable drops symlinks from an older [Install] section (e.g. the
+    # previous default.target.wants link) before creating the current ones
+    run(["systemctl", "--user", "reenable", "gitorizer"])
+    # restart (not just start) so an already-running service picks up the
+    # new binary and environment
+    run(["systemctl", "--user", "restart", "gitorizer"])
 
     print()
     print("service started. Useful commands:")
     print("  systemctl --user status gitorizer")
     print("  systemctl --user restart gitorizer")
     print("  journalctl --user -fu gitorizer")
+
+# ---------------------------------------------------------------------------
+# Optional tray indicator (python3 install.py --tray)
+# ---------------------------------------------------------------------------
+
+if INSTALL_TRAY:
+    tray_bin = HOME / ".local" / "bin" / "gitorizer-tray"
+    if not tray_bin.exists():
+        die(f"tray binary not found at {tray_bin}")
+
+    if system == "Linux":
+        autostart_dir = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "autostart"
+        autostart_dir.mkdir(parents=True, exist_ok=True)
+        desktop_path = autostart_dir / "gitorizer-tray.desktop"
+        desktop_path.write_text(textwrap.dedent(f"""\
+            [Desktop Entry]
+            Type=Application
+            Name=Gitorizer Tray
+            Comment=Show gitorizer sync status in the system tray
+            Exec={tray_bin}
+            Icon=vcs-normal
+            Terminal=false
+            X-GNOME-Autostart-enabled=true
+        """))
+        print(f"wrote: {desktop_path}")
+        subprocess.Popen([str(tray_bin)], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print("tray started (and will start on login).")
+
+    elif system == "Darwin":
+        tray_plist = HOME / "Library" / "LaunchAgents" / "com.gitorizer.tray.plist"
+        tray_plist.write_text(textwrap.dedent(f"""\
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Label</key>
+                <string>com.gitorizer.tray</string>
+                <key>ProgramArguments</key>
+                <array>
+                    <string>{tray_bin}</string>
+                </array>
+                <key>RunAtLoad</key>
+                <true/>
+                <key>LimitLoadToSessionType</key>
+                <string>Aqua</string>
+            </dict>
+            </plist>
+        """))
+        print(f"wrote: {tray_plist}")
+        subprocess.run(["launchctl", "unload", str(tray_plist)], capture_output=True)
+        run(["launchctl", "load", str(tray_plist)])
+        print("tray started (and will start on login).")
